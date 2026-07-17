@@ -31,8 +31,11 @@ export interface Prism {
  *   bar        [front]                    front strip, W × wF
  *   point      (wingDepths unused)        the full envelope, W × D
  *   L          [front, left]              front strip + left wing to the back
- *   U          [front, left, right]       front strip + both side wings
+ *   U          [back, left, right]        back spine + side wings running
+ *                                         forward — the U OPENS TO THE FRONT
+ *                                         (the entrance/forecourt side)
  *   courtyard  [front, left, right, back] full envelope with an inner void
+ *                                         (closed all round; no opening)
  *
  * Wing depths are clamped to the envelope; a form whose wings consume the
  * envelope degenerates deterministically to the solid envelope prism.
@@ -87,21 +90,21 @@ export function buildingMasses(plot: Plot, building: Building): Prism[] {
       break
     }
     case 'U': {
-      const wF = Math.min(wing(0), D)
+      const wB = Math.min(wing(0), D)
       const wL = wing(1)
       const wR = wing(2)
-      if (wF >= D || wL + wR >= W) {
+      if (wB >= D || wL + wR >= W) {
         footprint = envelope
         break
       }
       footprint = [
         { x: 0, y: 0 },
+        { x: wL, y: 0 },
+        { x: wL, y: D - wB },
+        { x: W - wR, y: D - wB },
+        { x: W - wR, y: 0 },
         { x: W, y: 0 },
         { x: W, y: D },
-        { x: W - wR, y: D },
-        { x: W - wR, y: wF },
-        { x: wL, y: wF },
-        { x: wL, y: D },
         { x: 0, y: D },
       ]
       break

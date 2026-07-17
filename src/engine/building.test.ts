@@ -68,7 +68,7 @@ describe('buildingMasses (FR-7)', () => {
     expect(polygonArea(mass!.footprint)).toBe(549)
   })
 
-  it('U: wings [front 5, left 4, right 3] in a 30×20 envelope on a 30×20 plot', () => {
+  it('U opens to the front: wings [back 5, left 4, right 3] in a 30×20 envelope on a 30×20 plot', () => {
     const building: Building = {
       typology: 'school',
       form: 'U',
@@ -79,22 +79,60 @@ describe('buildingMasses (FR-7)', () => {
     }
     const [mass] = buildingMasses(rectPlot(30, 20), building)
     // Envelope covers the plot exactly, so local = plot coordinates.
+    // Back spine y ∈ [15, 20]; wings run forward to y = 0; open at front.
     expect(mass).toEqual({
       footprint: [
         { x: 0, y: 0 },
+        { x: 4, y: 0 },
+        { x: 4, y: 15 },
+        { x: 27, y: 15 },
+        { x: 27, y: 0 },
         { x: 30, y: 0 },
         { x: 30, y: 20 },
-        { x: 27, y: 20 },
-        { x: 27, y: 5 },
-        { x: 4, y: 5 },
-        { x: 4, y: 20 },
         { x: 0, y: 20 },
       ],
       holes: [],
       height: 3,
     })
-    // Hand area: 30×5 + (20−5)×(4+3) = 150 + 105 = 255.
+    // Hand area: back 30×5 + wings (20−5)×(4+3) = 150 + 105 = 255.
     expect(polygonArea(mass!.footprint)).toBe(255)
+  })
+
+  it('front-opening U on the 45/42/28/40 trapezoid plot — the worked example', () => {
+    // Plot vertices (0,0) (45,0) (125/34+28, h) (125/34, h), h = √1833975/34.
+    // Vertex-mean centroid: cx = (73 + 125/17)/4 = 683/34, cy = h/2.
+    // Envelope 20×16 centred there → origin (683/34 − 10, h/2 − 8).
+    // Local U, wings [back 4, left 3, right 3]:
+    //   (0,0) (3,0) (3,12) (17,12) (17,0) (20,0) (20,16) (0,16)
+    const plot: Plot = { kind: 'edges', name: 'p', edgeLengths: [45, 42, 28, 40] }
+    const building: Building = {
+      typology: 'school',
+      form: 'U',
+      floors: 1,
+      floorHeight: 3,
+      footprint: { width: 20, depth: 16 },
+      wingDepths: [4, 3, 3],
+    }
+    const ox = 683 / 34 - 10
+    const oy = Math.sqrt(1833975) / 68 - 8
+    const [mass] = buildingMasses(plot, building)
+    const expected = [
+      { x: 0, y: 0 },
+      { x: 3, y: 0 },
+      { x: 3, y: 12 },
+      { x: 17, y: 12 },
+      { x: 17, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 16 },
+      { x: 0, y: 16 },
+    ]
+    expect(mass!.footprint).toHaveLength(8)
+    for (const [i, v] of expected.entries()) {
+      expect(mass!.footprint[i]!.x).toBeCloseTo(ox + v.x, 10)
+      expect(mass!.footprint[i]!.y).toBeCloseTo(oy + v.y, 10)
+    }
+    // Hand area: back 20×4 + wings (16−4)×(3+3) = 80 + 72 = 152.
+    expect(polygonArea(mass!.footprint)).toBeCloseTo(152, 10)
   })
 
   it('courtyard: wings [front 3, left 4, right 5, back 6] leave a clockwise inner void', () => {
