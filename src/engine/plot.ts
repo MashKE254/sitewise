@@ -1,10 +1,7 @@
 import type { Plot } from '../schema/project.ts'
+import type { Vec2 } from './geometry.ts'
 
-/** A 2D point in metres, plot-local coordinates. */
-export interface Vec2 {
-  x: number
-  y: number
-}
+export type { Vec2 } from './geometry.ts'
 
 /**
  * Resolve a plot to its exact boundary polygon (FR-6).
