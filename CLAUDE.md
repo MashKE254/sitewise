@@ -76,8 +76,12 @@ recomputes.
 **Borrow (undifferentiated infrastructure):**
 - `three`, `@react-three/fiber`, `@react-three/drei` — scene, OrbitControls,
   TransformControls (site-block gizmos), labels.
-- `@turf/turf` — polygon MEASUREMENT only (area, centroid, point-in-polygon,
-  buffer). Turf measures; it does not decide building shapes.
+- `@turf/turf` — coordinate-agnostic polygon MEASUREMENT only (centroid,
+  point-in-polygon). Turf's area/buffer/distance are geodesic (they read
+  coordinates as lon/lat), so they must never be used on plot-local metre
+  coordinates — planar areas are computed in-engine (shoelace, in
+  `src/engine/geometry.ts`). Turf measures; it does not decide building
+  shapes.
 - `suncalc` — solar position. Never hand-roll solar math.
 - `web-ifc` — IFC/BIM export. Never hand-roll IFC.
 - `maplibre-gl` — satellite basemap + plot drawing (context only, never used to
