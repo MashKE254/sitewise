@@ -103,7 +103,8 @@ A task is complete ONLY when all of the following hold:
 
 - It meets the task's stated acceptance criteria.
 - `npm test` passes.
-- `tsc --noEmit` is clean (strict mode is on).
+- `tsc -b` is clean (strict mode is on; the root tsconfig is an empty solution
+  file, so a bare `tsc --noEmit` verifies nothing).
 - `src/engine/` imports nothing from three or react.
 - Every new engine function has a test asserting **exact** values (compute the
   expected numbers by hand first, then implement until they match).
