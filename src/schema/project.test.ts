@@ -140,8 +140,8 @@ describe('project (FR-1)', () => {
   })
 
   it('rejects a project missing a section', () => {
-    const { building: _building, ...rest } = defaultProject('house')
-    expect(projectSchema.safeParse(rest).success).toBe(false)
+    const { plot, siteBlocks } = defaultProject('house')
+    expect(projectSchema.safeParse({ plot, siteBlocks }).success).toBe(false)
   })
 })
 
