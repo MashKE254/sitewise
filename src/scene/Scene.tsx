@@ -96,8 +96,17 @@ function EdgeDimensions({ polygon }: { polygon: Vec2[] }) {
           x: (p.x + q.x) / 2 + nx * 2,
           y: (p.y + q.y) / 2 + ny * 2,
         }
+        // pointerEvents none on the wrapper too — an Html chip is a DOM
+        // element above the canvas and would otherwise swallow the pointer,
+        // making orbit drags that start on it dead.
         return (
-          <Html key={i} position={toWorld(mid, 0.1)} center zIndexRange={[10, 0]}>
+          <Html
+            key={i}
+            position={toWorld(mid, 0.1)}
+            center
+            zIndexRange={[10, 0]}
+            style={{ pointerEvents: 'none' }}
+          >
             <div style={labelStyle}>{formatMetres(len)}</div>
           </Html>
         )
