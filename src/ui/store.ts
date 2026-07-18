@@ -8,7 +8,7 @@ import {
 } from '../schema/project.ts'
 import { plotPolygon, siteBlockShapes } from '../engine/index.ts'
 // Deep import: the engine index does not re-export this measurement helper.
-import { polygonCentroid } from '../engine/geometry.ts'
+import { boundingBox } from '../engine/geometry.ts'
 import { BLOCK_CATALOG } from './blockCatalog.ts'
 
 /**
@@ -34,7 +34,7 @@ interface SitewiseState {
   /** Apply an edit to the current project; committed only if schema-valid. */
   updateProject: (edit: (current: Project) => Project) => void
   selectBlock: (index: number | null) => void
-  /** Add a catalog block at the plot centre and select it (FR-19). */
+  /** Add a catalog block near the plot's front-left and select it (FR-19). */
   addBlock: (type: SiteBlockType) => void
   moveBlock: (index: number, position: { x: number; y: number }) => void
   resizeBlock: (index: number, size: { width?: number; depth?: number }) => void
@@ -77,15 +77,24 @@ export const useSitewiseStore = create<SitewiseState>((set, get) => ({
     const count = get().project?.siteBlocks.length
     if (count === undefined) return
     const { label, width, depth } = BLOCK_CATALOG[type]
-    get().updateProject((p) =>
-      clampSiteBlocks({
+    get().updateProject((p) => {
+      // Deterministic spawn marching along the plot's front edge — usually
+      // open ground, since templates centre the building. Each new block
+      // starts after the widths of those already placed (plus a 1 m gap),
+      // so successive adds land on distinct, non-overlapping spots while
+      // the plot has room. The engine clamp keeps every candidate inside
+      // the plot regardless.
+      const bbox = boundingBox(plotPolygon(p.plot))
+      const run = p.siteBlocks.reduce((sum, b) => sum + b.width + 1, 0)
+      const position = {
+        x: bbox.minX + run + width / 2,
+        y: bbox.minY + depth / 2,
+      }
+      return clampSiteBlocks({
         ...p,
-        siteBlocks: [
-          ...p.siteBlocks,
-          { type, label, position: polygonCentroid(plotPolygon(p.plot)), width, depth },
-        ],
-      }),
-    )
+        siteBlocks: [...p.siteBlocks, { type, label, position, width, depth }],
+      })
+    })
     if (get().project?.siteBlocks.length === count + 1) {
       set({ selectedBlock: count })
     }

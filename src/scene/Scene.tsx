@@ -1,14 +1,12 @@
-import { useMemo, useRef, type CSSProperties, type RefObject } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import * as THREE from 'three'
 import { Canvas } from '@react-three/fiber'
 import { DragControls, Html, Line, OrbitControls } from '@react-three/drei'
 import type { Project, SiteBlockType } from '../schema/project.ts'
 import {
   buildingMasses,
-  metrics,
   plotPolygon,
   siteBlockShapes,
-  type Metrics,
   type Prism,
   type SiteBlockShape,
   type Vec2,
@@ -48,9 +46,6 @@ const formatNumber = (v: number): string =>
   v.toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 const formatMetres = (v: number): string => `${formatNumber(v)} m`
-
-const formatArea = (v: number): string =>
-  `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} m²`
 
 const BLOCK_COLORS: Record<SiteBlockType, string> = {
   pool: '#82c3e5',
@@ -238,45 +233,16 @@ function SiteBlockView({
           zIndexRange={[10, 0]}
           style={{ pointerEvents: 'none' }}
         >
+          {/* Dimensions only on the selected block: neighbouring labels
+              stay short so they don't smear into each other. */}
           <div style={labelStyle}>
-            {block.label} · {formatNumber(block.width)} × {formatNumber(block.depth)} m
+            {selected
+              ? `${block.label} · ${formatNumber(block.width)} × ${formatNumber(block.depth)} m`
+              : block.label}
           </div>
         </Html>
       </DragControls>
     </group>
-  )
-}
-
-function MetricsPanel({ m }: { m: Metrics }) {
-  const rows: [string, string][] = [
-    ['Site area', formatArea(m.siteArea)],
-    ['Footprint', formatArea(m.footprint)],
-    ['Gross floor area', formatArea(m.grossFloorArea)],
-    ['Coverage', `${m.coveragePercent.toLocaleString(undefined, { maximumFractionDigits: 1 })} %`],
-  ]
-  return (
-    <Html fullscreen style={{ pointerEvents: 'none' }} zIndexRange={[20, 0]}>
-      <div
-        style={{
-          position: 'absolute',
-          top: 12,
-          left: 12,
-          background: 'rgba(255, 255, 255, 0.9)',
-          border: '1px solid rgba(0, 0, 0, 0.15)',
-          borderRadius: 6,
-          padding: '10px 14px',
-          font: '13px/1.6 system-ui, sans-serif',
-          color: '#2b2b33',
-        }}
-      >
-        {rows.map(([label, value]) => (
-          <div key={label} style={{ display: 'flex', gap: 16, justifyContent: 'space-between' }}>
-            <span style={{ color: '#6b6b74' }}>{label}</span>
-            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</span>
-          </div>
-        ))}
-      </div>
-    </Html>
   )
 }
 
@@ -298,10 +264,12 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
     () => siteBlockShapes(project.plot, project.siteBlocks),
     [project.plot, project.siteBlocks],
   )
-  const projectMetrics = useMemo(() => metrics(project), [project])
 
-  // Camera framing from the plot's extent — presentation only.
-  const { target, cameraPosition, size } = useMemo(() => {
+  // Camera framing from the plot's extent AND the building's height, so
+  // tall towers stay in frame — presentation only. Frozen at mount:
+  // parameter edits keep the user's camera; App remounts the scene when
+  // the typology or height bucket changes, which reframes.
+  const [{ target, cameraPosition, size }] = useState(() => {
     let minX = Infinity
     let minY = Infinity
     let maxX = -Infinity
@@ -314,7 +282,13 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
     }
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
-    const extent = Math.max(maxX - minX, maxY - minY)
+    const height = project.building.floors * project.building.floorHeight
+    // Frame for the TOP of the current 10 m height bucket, so growth
+    // within the bucket (before App remounts) cannot poke out of frame.
+    const extent = Math.max(
+      Math.max(maxX - minX, maxY - minY),
+      2 * Math.ceil(height / 10) * 10,
+    )
     return {
       target: [cx, 0, -cy] as [number, number, number],
       cameraPosition: [cx + extent * 0.5, extent * 0.7, -cy + extent] as [
@@ -324,7 +298,7 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
       ],
       size: extent,
     }
-  }, [polygon])
+  })
 
   return (
     <Canvas
@@ -359,7 +333,6 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
           onMove={(position) => onMoveBlock(i, position)}
         />
       ))}
-      <MetricsPanel m={projectMetrics} />
 
       <OrbitControls makeDefault target={target} />
     </Canvas>

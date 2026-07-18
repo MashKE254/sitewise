@@ -3,9 +3,11 @@ import { useSitewiseStore } from './store.ts'
 
 /**
  * Block actions (FR-19, FR-20) against the house template's 30 × 20 m plot:
- * polygon (0,0)-(30,0)-(30,20)-(0,20), centroid (15,10). An 8 × 4 pool's
- * centre must stay within x ∈ [4, 26], y ∈ [2, 18] — all expected values
- * below are hand-computed from those bounds.
+ * polygon (0,0)-(30,0)-(30,20)-(0,20). An 8 × 4 pool's centre must stay
+ * within x ∈ [4, 26], y ∈ [2, 18]; a new block spawns on the front edge
+ * (y = its half depth) at x = the widths of existing blocks + 1 m gaps
+ * + its own half width. All expected values below are hand-computed from
+ * those rules.
  */
 
 const state = () => useSitewiseStore.getState()
@@ -18,17 +20,27 @@ beforeEach(() => {
 })
 
 describe('addBlock', () => {
-  it('adds the catalog default at the plot centroid and selects it', () => {
+  it('adds the catalog default at the plot front-left and selects it', () => {
     expect(blocks()).toEqual([
       {
         type: 'pool',
         label: 'Swimming pool',
-        position: { x: 15, y: 10 },
+        position: { x: 4, y: 2 },
         width: 8,
         depth: 4,
       },
     ])
     expect(state().selectedBlock).toBe(0)
+  })
+
+  it('marches successive spawns along the front edge without overlap', () => {
+    state().addBlock('garden') // 10 × 8, run = 8 + 1 → x = 9 + 5
+    state().addBlock('playground') // 15 × 10, run = 9 + 11 → x = 27.5, clamped
+    expect(blocks().map((b) => b.position)).toEqual([
+      { x: 4, y: 2 },
+      { x: 14, y: 4 },
+      { x: 22.5, y: 5 }, // clamped from 27.5: max x for width 15 is 22.5
+    ])
   })
 
   it('does nothing without a project', () => {
@@ -61,7 +73,8 @@ describe('resizeBlock', () => {
     state().resizeBlock(0, { width: 60 })
     expect(blocks()[0].width).toBe(30)
     expect(blocks()[0].depth).toBe(4)
-    expect(blocks()[0].position).toEqual({ x: 15, y: 10 })
+    // Width 30 on a 30 m plot forces x to 15; y keeps the spawn value.
+    expect(blocks()[0].position).toEqual({ x: 15, y: 2 })
   })
 
   it('rejects a non-positive size; previous state stands', () => {

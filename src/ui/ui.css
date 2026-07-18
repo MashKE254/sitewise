@@ -249,5 +249,32 @@
 }
 
 .block-size {
-  margin-top: 12px;
+  margin-top: 16px;
+}
+
+.metrics-overlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font: 13px/1.6 system-ui, sans-serif;
+  color: #2b2b33;
+  pointer-events: none;
+}
+
+.metrics-overlay > div {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.metrics-overlay span:first-child {
+  color: #6b6b74;
+}
+
+.metrics-overlay span:last-child {
+  font-variant-numeric: tabular-nums;
 }

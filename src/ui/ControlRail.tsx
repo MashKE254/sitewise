@@ -320,6 +320,7 @@ function SiteBlockControls({ project }: { project: Project }) {
       )}
       {current !== undefined && selected !== null && (
         <div className="block-size">
+          <h2>{current.label} — size</h2>
           <SliderField
             label="Width"
             value={current.width}
