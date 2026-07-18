@@ -2,11 +2,21 @@ import { describe, expect, it } from 'vitest'
 import type { Plot, SiteBlock } from '../schema/project.ts'
 import { siteBlockShapes } from './blocks.ts'
 
-const rectPlot: Plot = { kind: 'edges', name: 'p', edgeLengths: [30, 20, 30, 20] }
+const rectPlot: Plot = {
+  kind: 'edges',
+  name: 'p',
+  edgeLengths: [30, 20, 30, 20],
+  rotationDeg: 0,
+}
 
 // Trapezoid [58, 40, 10, 40]: vertices (0,0) (58,0) (34,32) (24,32).
 // Left edge (24,32)→(0,0) has exact 3-4-5 inward unit normal (0.8, −0.6).
-const trapezoidPlot: Plot = { kind: 'edges', name: 'p', edgeLengths: [58, 40, 10, 40] }
+const trapezoidPlot: Plot = {
+  kind: 'edges',
+  name: 'p',
+  edgeLengths: [58, 40, 10, 40],
+  rotationDeg: 0,
+}
 
 const pool = (x: number, y: number, width = 8, depth = 4): SiteBlock => ({
   type: 'pool',

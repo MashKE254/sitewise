@@ -5,6 +5,7 @@
  */
 export { plotPolygon } from './plot.ts'
 export { buildingMasses, type Prism } from './building.ts'
+export { roofFaces, type RoofFace, type Vec3 } from './roof.ts'
 export { siteBlockShapes, type SiteBlockShape } from './blocks.ts'
 export { metrics, type Metrics } from './metrics.ts'
 export { sunDirection, sunPosition, type SunDirection, type SunPosition } from './sun.ts'

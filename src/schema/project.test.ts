@@ -63,8 +63,18 @@ describe('plot (FR-2)', () => {
     ['an empty name', { kind: 'edges', name: '', edgeLengths: [30, 20, 30, 20] }],
     ['an unknown kind', { kind: 'circle', name: 'p', radius: 10 }],
     ['edges mixed with vertices keys', { kind: 'edges', name: 'p', edgeLengths: [30, 20, 30], vertices: [] }],
+    ['a rotation beyond ±360°', { kind: 'edges', name: 'p', edgeLengths: [30, 20, 30, 20], rotationDeg: 400 }],
   ])('rejects %s', (_, plot) => {
     expect(plotSchema.safeParse(plot).success).toBe(false)
+  })
+
+  it('defaults rotationDeg to 0 when omitted', () => {
+    const parsed = plotSchema.parse({
+      kind: 'edges',
+      name: 'p',
+      edgeLengths: [30, 20, 30, 20],
+    })
+    expect(parsed.rotationDeg).toBe(0)
   })
 })
 
@@ -80,9 +90,54 @@ describe('building', () => {
     ['a negative footprint width', { footprint: { width: -12, depth: 8 } }],
     ['empty wingDepths', { wingDepths: [] }],
     ['more than 4 wingDepths', { wingDepths: [8, 8, 8, 8, 8] }],
+    ['an unknown roof type', { roof: { type: 'dome', pitchDeg: 30 } }],
+    ['a roof pitch above 60°', { roof: { type: 'gabled', pitchDeg: 75 } }],
+    ['a per-floor height below 2 m', { floorHeights: [3, 1.5] }],
+    ['a rotation beyond ±180°', { rotationDeg: 270 }],
+    ['a negative setback', { setback: -1 }],
+    ['an unknown offset key', { offset: { x: 0, y: 0, z: 0 } }],
   ])('rejects %s', (_, patch) => {
     const building = { ...defaultBuilding('house'), ...patch }
     expect(buildingSchema.safeParse(building).success).toBe(false)
+  })
+
+  it('accepts every new form with the default wing convention', () => {
+    for (const form of ['T', 'H', 'cross', 'stepped', 'splitLevel'] as const) {
+      const building = { ...defaultBuilding('house'), form }
+      expect(buildingSchema.safeParse(building).success).toBe(true)
+    }
+  })
+
+  it('caps floors per typology (house 4, school 8, shop 5, apartment 40)', () => {
+    for (const [typology, max] of [
+      ['house', 4],
+      ['school', 8],
+      ['shop', 5],
+      ['apartment', 40],
+    ] as const) {
+      const at = { ...defaultBuilding(typology), floors: max }
+      const over = { ...defaultBuilding(typology), floors: max + 1 }
+      expect(buildingSchema.safeParse(at).success).toBe(true)
+      expect(buildingSchema.safeParse(over).success).toBe(false)
+    }
+  })
+
+  it('fills schema defaults for omitted placement and roof fields', () => {
+    const { rotationDeg, offset, setback, roof, ...rest } = defaultBuilding('school')
+    void rotationDeg
+    void offset
+    void setback
+    void roof
+    const parsed = buildingSchema.parse(rest)
+    expect(parsed.rotationDeg).toBe(0)
+    expect(parsed.offset).toEqual({ x: 0, y: 0 })
+    expect(parsed.setback).toBe(0)
+    expect(parsed.roof).toEqual({ type: 'flat', pitchDeg: 30 })
+  })
+
+  it('accepts per-floor height overrides within the 2–6 m band', () => {
+    const building = { ...defaultBuilding('house'), floorHeights: [4.5, 2.8] }
+    expect(buildingSchema.safeParse(building).success).toBe(true)
   })
 
   it('rejects unknown keys instead of stripping them (FR-4)', () => {
