@@ -1,25 +1,38 @@
 import { useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import * as THREE from 'three'
 import { Canvas } from '@react-three/fiber'
-import { DragControls, Html, Line, OrbitControls } from '@react-three/drei'
+import { DragControls, Html, Line, OrbitControls, Sky } from '@react-three/drei'
 import type { Project, SiteBlockType } from '../schema/project.ts'
 import {
   buildingMasses,
   plotPolygon,
   siteBlockShapes,
+  sunPosition,
   type Prism,
   type SiteBlockShape,
   type Vec2,
 } from '../engine/index.ts'
 
 /**
- * Massing-mode scene (FR-22): matte volumes with floor lines, plot outline,
- * labelled site blocks, live dimension labels, and orbit/pan/zoom.
+ * The scene (FR-22, FR-23): massing mode — matte volumes with floor lines,
+ * plot outline, labelled site blocks, live dimension labels — and the free
+ * Level 2 presentation preview — the SAME engine geometry re-rendered with
+ * PBR materials, a real sky, and sun-driven shadows. Entirely local: no
+ * provider call exists on any path here (FR-26).
  *
  * This layer READS engine output and renders it — it never computes or owns
  * geometry. The only arithmetic here is presentational: mapping plan
- * coordinates into world space, midpoints for labels, and camera framing.
+ * coordinates into world space, midpoints for labels, window-band placement,
+ * and camera framing.
  */
+
+export type ViewMode = 'massing' | 'presentation'
+
+/**
+ * Default site location for the sun (FR-25) until plots are geolocated:
+ * Nairobi. Presentation input only — never used for geometry.
+ */
+const SITE_LOCATION = { latitude: -1.286, longitude: 36.817 }
 
 /**
  * Engine plan coordinates (x right, y front-to-back) to three.js world
@@ -57,6 +70,25 @@ const BLOCK_COLORS: Record<SiteBlockType, string> = {
   driveway: '#c4bcae',
   boundaryWall: '#8d8478',
   planting: '#7ba878',
+}
+
+interface BlockStyle {
+  color: string
+  roughness: number
+  metalness: number
+}
+
+/** Presentation reads: water, greenery, paving — appearance only. */
+const PRESENTATION_BLOCK_STYLES: Record<SiteBlockType, BlockStyle> = {
+  pool: { color: '#2f86c2', roughness: 0.08, metalness: 0.1 },
+  garden: { color: '#4d7c3a', roughness: 1, metalness: 0 },
+  playground: { color: '#d8b878', roughness: 1, metalness: 0 },
+  assemblyGround: { color: '#c2b790', roughness: 1, metalness: 0 },
+  parking: { color: '#84878c', roughness: 0.95, metalness: 0 },
+  dropOff: { color: '#8f9296', roughness: 0.95, metalness: 0 },
+  driveway: { color: '#9b948a', roughness: 0.95, metalness: 0 },
+  boundaryWall: { color: '#a89d8e', roughness: 0.9, metalness: 0 },
+  planting: { color: '#3e6d33', roughness: 1, metalness: 0 },
 }
 
 const labelStyle: CSSProperties = {
@@ -110,16 +142,155 @@ function EdgeDimensions({ polygon }: { polygon: Vec2[] }) {
   )
 }
 
-function BuildingMass({ prism }: { prism: Prism }) {
+function BuildingMass({ prism, presentation }: { prism: Prism; presentation: boolean }) {
   const shape = useMemo(
     () => planShape(prism.footprint, prism.holes),
     [prism],
   )
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]}>
+    // Keyed per mode: the material set switches between a single material
+    // and per-group slots, and a fresh mesh avoids stale slot state.
+    <mesh key={presentation ? 'pbr' : 'matte'} rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
       <extrudeGeometry args={[shape, { depth: prism.height, bevelEnabled: false }]} />
-      <meshStandardMaterial color="#dcd8d0" roughness={1} metalness={0} />
+      {presentation ? (
+        // ExtrudeGeometry emits two material groups: 0 = the flat caps
+        // (roof lid + hidden underside), 1 = the side walls.
+        <>
+          <meshStandardMaterial attach="material-0" color="#5d6165" roughness={0.7} metalness={0.08} />
+          <meshStandardMaterial attach="material-1" color="#eae3d6" roughness={0.85} metalness={0} />
+        </>
+      ) : (
+        <meshStandardMaterial color="#dcd8d0" roughness={1} metalness={0} />
+      )}
     </mesh>
+  )
+}
+
+const glassMaterial = new THREE.MeshStandardMaterial({
+  color: '#9dc3d4',
+  roughness: 0.12,
+  metalness: 0.35,
+  transparent: true,
+  opacity: 0.75,
+})
+
+/**
+ * Presentation-only glass hint: a translucent window band per floor per
+ * wall, a hair outside the wall face. Decorative overlay derived from the
+ * exact prism — the model never owns these panels.
+ */
+function GlazingBands({ prism, floorHeight }: { prism: Prism; floorHeight: number }) {
+  const panels = useMemo(() => {
+    const out: {
+      position: [number, number, number]
+      yaw: number
+      width: number
+      height: number
+    }[] = []
+    const floors = Math.max(1, Math.round(prism.height / floorHeight))
+    const sill = 0.9
+    const bandH = Math.min(1.4, floorHeight - sill - 0.3)
+    if (bandH <= 0.2) return out
+    for (const ring of [prism.footprint, ...prism.holes]) {
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i]
+        const q = ring[(i + 1) % ring.length]
+        const len = Math.hypot(q.x - p.x, q.y - p.y)
+        // End margins keep the band off the corners so they read as wall.
+        const width = len - 1.6
+        if (width < 0.8) continue
+        // Same outward-normal formula as EdgeDimensions; hole rings wind
+        // the opposite way, which flips it toward the courtyard — the
+        // exposed side there.
+        const nx = (q.y - p.y) / len
+        const ny = -(q.x - p.x) / len
+        const mx = (p.x + q.x) / 2 + nx * 0.04
+        const my = (p.y + q.y) / 2 + ny * 0.04
+        // Rotate the plane's +z normal onto the wall's outward normal.
+        const yaw = Math.atan2(nx, -ny)
+        for (let f = 0; f < floors; f++) {
+          out.push({
+            position: [mx, f * floorHeight + sill + bandH / 2, -my],
+            yaw,
+            width,
+            height: bandH,
+          })
+        }
+      }
+    }
+    return out
+  }, [prism, floorHeight])
+  return (
+    <>
+      {panels.map((panel, i) => (
+        <mesh
+          key={i}
+          position={panel.position}
+          rotation={[0, panel.yaw, 0]}
+          material={glassMaterial}
+        >
+          <planeGeometry args={[panel.width, panel.height]} />
+        </mesh>
+      ))}
+    </>
+  )
+}
+
+/**
+ * Real sky and sun (FR-25): suncalc position from date, time-of-day, and
+ * the site location drives the sky dome and the shadow-casting sun light.
+ * Time-of-day is interpreted in the viewer's local timezone.
+ */
+function PresentationLighting({
+  sunDate,
+  sunTime,
+  size,
+  target,
+}: {
+  sunDate: string
+  sunTime: number
+  size: number
+  target: [number, number, number]
+}) {
+  const sun = useMemo(() => {
+    const midnight = new Date(`${sunDate}T00:00:00`)
+    const at = new Date(midnight.getTime() + sunTime * 3_600_000)
+    return sunPosition(at, SITE_LOCATION.latitude, SITE_LOCATION.longitude)
+  }, [sunDate, sunTime])
+  // Plan (east, north, up) to world: east = +x, north = -z, up = +y.
+  const d = sun.direction
+  const sunWorld: [number, number, number] = [d.east, d.up, -d.north]
+  const lightTarget = useMemo(() => new THREE.Object3D(), [])
+  const dist = size * 2
+  // Daylight fades in as the sun clears the horizon; night keeps a dim
+  // hemisphere so the scene never goes fully black.
+  const daylight = Math.min(1, Math.max(0, d.up) * 4)
+  return (
+    <>
+      <Sky distance={size * 10} sunPosition={sunWorld} />
+      <hemisphereLight args={['#cfe2f2', '#8f8a7a', 0.35 + 0.45 * daylight]} />
+      <primitive object={lightTarget} position={target} />
+      <directionalLight
+        target={lightTarget}
+        position={[
+          target[0] + sunWorld[0] * dist,
+          sunWorld[1] * dist,
+          target[2] + sunWorld[2] * dist,
+        ]}
+        intensity={2 * daylight}
+        color="#fff2df"
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-size * 1.2}
+        shadow-camera-right={size * 1.2}
+        shadow-camera-top={size * 1.2}
+        shadow-camera-bottom={-size * 1.2}
+        shadow-camera-near={0.1}
+        shadow-camera-far={size * 6}
+        shadow-bias={-0.0004}
+      />
+    </>
   )
 }
 
@@ -157,6 +328,8 @@ interface SiteBlockViewProps {
    */
   activeDragRef: RefObject<number | null>
   selected: boolean
+  /** Presentation hides the label/outline chrome; drag still works. */
+  presentation: boolean
   onSelect: () => void
   /** Requested new centre in plan metres; the store/engine clamp it. */
   onMove: (position: Vec2) => void
@@ -167,6 +340,7 @@ function SiteBlockView({
   index,
   activeDragRef,
   selected,
+  presentation,
   onSelect,
   onMove,
 }: SiteBlockViewProps) {
@@ -212,35 +386,39 @@ function SiteBlockView({
           if (activeDragRef.current === index) activeDragRef.current = null
         }}
       >
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02 + lift, 0]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02 + lift, 0]} receiveShadow>
           <shapeGeometry args={[shape]} />
           <meshStandardMaterial
-            color={BLOCK_COLORS[block.type]}
-            roughness={1}
-            metalness={0}
+            {...(presentation
+              ? PRESENTATION_BLOCK_STYLES[block.type]
+              : { color: BLOCK_COLORS[block.type], roughness: 1, metalness: 0 })}
           />
         </mesh>
-        <Line
-          points={closedRing(block.polygon, 0.04 + lift)}
-          color={selected ? '#2563eb' : '#55524c'}
-          lineWidth={selected ? 2 : 1}
-        />
+        {!presentation && (
+          <Line
+            points={closedRing(block.polygon, 0.04 + lift)}
+            color={selected ? '#2563eb' : '#55524c'}
+            lineWidth={selected ? 2 : 1}
+          />
+        )}
         {/* pointerEvents none on the wrapper too: the label sits exactly
             where the block is grabbed, and must not swallow the drag. */}
-        <Html
-          position={toWorld(block.position, 0.1)}
-          center
-          zIndexRange={[10, 0]}
-          style={{ pointerEvents: 'none' }}
-        >
-          {/* Dimensions only on the selected block: neighbouring labels
-              stay short so they don't smear into each other. */}
-          <div style={labelStyle}>
-            {selected
-              ? `${block.label} · ${formatNumber(block.width)} × ${formatNumber(block.depth)} m`
-              : block.label}
-          </div>
-        </Html>
+        {!presentation && (
+          <Html
+            position={toWorld(block.position, 0.1)}
+            center
+            zIndexRange={[10, 0]}
+            style={{ pointerEvents: 'none' }}
+          >
+            {/* Dimensions only on the selected block: neighbouring labels
+                stay short so they don't smear into each other. */}
+            <div style={labelStyle}>
+              {selected
+                ? `${block.label} · ${formatNumber(block.width)} × ${formatNumber(block.depth)} m`
+                : block.label}
+            </div>
+          </Html>
+        )}
       </DragControls>
     </group>
   )
@@ -248,14 +426,29 @@ function SiteBlockView({
 
 export interface SceneProps {
   project: Project
+  /** Massing vs Level 2 presentation — appearance only, same geometry. */
+  viewMode: ViewMode
+  /** Sun date (YYYY-MM-DD, local) and time of day in decimal hours. */
+  sunDate: string
+  sunTime: number
   selectedBlock: number | null
   onSelectBlock: (index: number | null) => void
   onMoveBlock: (index: number, position: Vec2) => void
 }
 
-export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: SceneProps) {
+export function Scene({
+  project,
+  viewMode,
+  sunDate,
+  sunTime,
+  selectedBlock,
+  onSelectBlock,
+  onMoveBlock,
+}: SceneProps) {
+  const presentation = viewMode === 'presentation'
   const activeDragRef = useRef<number | null>(null)
   const polygon = useMemo(() => plotPolygon(project.plot), [project.plot])
+  const plotShape = useMemo(() => planShape(polygon), [polygon])
   const masses = useMemo(
     () => buildingMasses(project.plot, project.building),
     [project.plot, project.building],
@@ -302,24 +495,55 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
 
   return (
     <Canvas
+      shadows
       camera={{ position: cameraPosition, fov: 45, near: 0.1, far: size * 50 }}
       onPointerMissed={() => onSelectBlock(null)}
     >
       <color attach="background" args={['#f4f3f0']} />
-      <hemisphereLight args={['#ffffff', '#b8b4ac', 1.1]} />
-      <directionalLight position={[size, size * 1.5, size * 0.5]} intensity={1.2} />
+      {presentation ? (
+        <PresentationLighting
+          sunDate={sunDate}
+          sunTime={sunTime}
+          size={size}
+          target={target}
+        />
+      ) : (
+        <>
+          <hemisphereLight args={['#ffffff', '#b8b4ac', 1.1]} />
+          <directionalLight position={[size, size * 1.5, size * 0.5]} intensity={1.2} />
+        </>
+      )}
 
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[target[0], -0.01, target[2]]}>
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[target[0], -0.01, target[2]]}
+        receiveShadow
+      >
         <planeGeometry args={[size * 4, size * 4]} />
-        <meshStandardMaterial color="#eae8e3" roughness={1} metalness={0} />
+        <meshStandardMaterial
+          color={presentation ? '#8a9471' : '#eae8e3'}
+          roughness={1}
+          metalness={0}
+        />
       </mesh>
+      {presentation && (
+        // Lawn over the exact plot polygon, under blocks and building.
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]} receiveShadow>
+          <shapeGeometry args={[plotShape]} />
+          <meshStandardMaterial color="#93a26f" roughness={1} metalness={0} />
+        </mesh>
+      )}
 
       <PlotOutline polygon={polygon} />
-      <EdgeDimensions polygon={polygon} />
+      {!presentation && <EdgeDimensions polygon={polygon} />}
       {masses.map((prism, i) => (
         <group key={i}>
-          <BuildingMass prism={prism} />
-          <FloorLines prism={prism} floorHeight={project.building.floorHeight} />
+          <BuildingMass prism={prism} presentation={presentation} />
+          {presentation ? (
+            <GlazingBands prism={prism} floorHeight={project.building.floorHeight} />
+          ) : (
+            <FloorLines prism={prism} floorHeight={project.building.floorHeight} />
+          )}
         </group>
       ))}
       {blocks.map((block, i) => (
@@ -329,6 +553,7 @@ export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: Sc
           index={i}
           activeDragRef={activeDragRef}
           selected={i === selectedBlock}
+          presentation={presentation}
           onSelect={() => onSelectBlock(i)}
           onMove={(position) => onMoveBlock(i, position)}
         />

@@ -160,6 +160,16 @@
   margin: 0;
 }
 
+.field input[type='date'] {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border: 1px solid #dedcd6;
+  border-radius: 4px;
+  background: #ffffff;
+  color: inherit;
+}
+
 .field input[type='number'] {
   font: inherit;
   font-variant-numeric: tabular-nums;

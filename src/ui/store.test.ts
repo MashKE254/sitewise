@@ -106,6 +106,23 @@ describe('removeBlock and selection', () => {
   })
 })
 
+describe('presentation state (FR-23, FR-25)', () => {
+  it('is view state only: toggling and sun edits leave the project object untouched', () => {
+    useSitewiseStore.setState({ viewMode: 'massing' })
+    const before = state().project
+    state().setViewMode('presentation')
+    state().setSunDate('2026-06-21')
+    state().setSunTime(15.5)
+    expect(state().viewMode).toBe('presentation')
+    expect(state().sunDate).toBe('2026-06-21')
+    expect(state().sunTime).toBe(15.5)
+    // Same reference — presentation cannot have altered any parameter.
+    expect(state().project).toBe(before)
+    state().setViewMode('massing')
+    expect(state().project).toBe(before)
+  })
+})
+
 describe('loadTemplate', () => {
   it('clears blocks and selection', () => {
     state().loadTemplate('shop')

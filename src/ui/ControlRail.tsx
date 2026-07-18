@@ -62,6 +62,80 @@ function ModeToggle() {
   )
 }
 
+/**
+ * Massing / Presentation toggle (FR-23). Presentation is the free Level 2
+ * real-time preview — same geometry, appearance only, never an AI call.
+ */
+function ViewModeToggle() {
+  const viewMode = useSitewiseStore((s) => s.viewMode)
+  const setViewMode = useSitewiseStore((s) => s.setViewMode)
+  return (
+    <section>
+      <h2>View</h2>
+      <div className="segmented" role="tablist" aria-label="View mode">
+        {(['massing', 'presentation'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={v === viewMode ? 'active' : ''}
+            onClick={() => setViewMode(v)}
+          >
+            {v === 'massing' ? 'Massing' : 'Presentation'}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+const formatTimeOfDay = (t: number): string => {
+  const h = Math.floor(t)
+  const m = Math.round((t - h) * 60)
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
+/** Real-sun controls (FR-25): date + time drive suncalc in the scene. */
+function SunControls() {
+  const sunDate = useSitewiseStore((s) => s.sunDate)
+  const sunTime = useSitewiseStore((s) => s.sunTime)
+  const setSunDate = useSitewiseStore((s) => s.setSunDate)
+  const setSunTime = useSitewiseStore((s) => s.setSunTime)
+  return (
+    <section>
+      <h2>Sunlight</h2>
+      <label className="field">
+        <span className="field-head">Date</span>
+        <input
+          type="date"
+          value={sunDate}
+          onChange={(e) => {
+            if (e.target.value !== '') setSunDate(e.target.value)
+          }}
+        />
+      </label>
+      <label className="field">
+        <span className="field-head">
+          Time of day
+          <span className="field-value">{formatTimeOfDay(sunTime)}</span>
+        </span>
+        <input
+          type="range"
+          value={sunTime}
+          min={0}
+          max={24}
+          step={0.25}
+          aria-label="Time of day"
+          onChange={(e) => {
+            if (Number.isFinite(e.target.valueAsNumber)) {
+              setSunTime(e.target.valueAsNumber)
+            }
+          }}
+        />
+      </label>
+    </section>
+  )
+}
+
 function TemplateGallery() {
   const active = useSitewiseStore((s) => s.project?.building.typology)
   const loadTemplate = useSitewiseStore((s) => s.loadTemplate)
@@ -347,6 +421,7 @@ function SiteBlockControls({ project }: { project: Project }) {
 
 export function ControlRail() {
   const project = useSitewiseStore((s) => s.project)
+  const viewMode = useSitewiseStore((s) => s.viewMode)
   return (
     <aside className="rail">
       <header className="rail-header">
@@ -356,6 +431,8 @@ export function ControlRail() {
       <TemplateGallery />
       {project ? (
         <>
+          <ViewModeToggle />
+          {viewMode === 'presentation' && <SunControls />}
           <BuildingControls building={project.building} />
           <SiteBlockControls project={project} />
         </>

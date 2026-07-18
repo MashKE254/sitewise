@@ -5,6 +5,9 @@ import { useSitewiseStore } from './ui/store.ts'
 
 function App() {
   const project = useSitewiseStore((s) => s.project)
+  const viewMode = useSitewiseStore((s) => s.viewMode)
+  const sunDate = useSitewiseStore((s) => s.sunDate)
+  const sunTime = useSitewiseStore((s) => s.sunTime)
   const selectedBlock = useSitewiseStore((s) => s.selectedBlock)
   const selectBlock = useSitewiseStore((s) => s.selectBlock)
   const moveBlock = useSitewiseStore((s) => s.moveBlock)
@@ -22,6 +25,9 @@ function App() {
                 (project.building.floors * project.building.floorHeight) / 10,
               )}`}
               project={project}
+              viewMode={viewMode}
+              sunDate={sunDate}
+              sunTime={sunTime}
               selectedBlock={selectedBlock}
               onSelectBlock={selectBlock}
               onMoveBlock={moveBlock}

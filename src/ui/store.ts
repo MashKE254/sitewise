@@ -23,14 +23,29 @@ import { BLOCK_CATALOG } from './blockCatalog.ts'
 
 export type Mode = 'simple' | 'pro'
 
+/** Massing (Level 1) vs real-time Presentation preview (Level 2, FR-23). */
+export type ViewMode = 'massing' | 'presentation'
+
 interface SitewiseState {
   /** Null until a template is chosen — the gallery is the fast door. */
   project: Project | null
   mode: Mode
+  /**
+   * Presentation state lives OUTSIDE the project parameters by construction:
+   * toggling view or moving the sun cannot touch geometry (FR-23).
+   */
+  viewMode: ViewMode
+  /** Sun date, YYYY-MM-DD, interpreted in the viewer's local timezone. */
+  sunDate: string
+  /** Sun time of day in decimal hours (e.g. 14.5 = 14:30), local time. */
+  sunTime: number
   /** Index into siteBlocks of the selected block, or null. */
   selectedBlock: number | null
   loadTemplate: (typology: Typology) => void
   setMode: (mode: Mode) => void
+  setViewMode: (viewMode: ViewMode) => void
+  setSunDate: (sunDate: string) => void
+  setSunTime: (sunTime: number) => void
   /** Apply an edit to the current project; committed only if schema-valid. */
   updateProject: (edit: (current: Project) => Project) => void
   selectBlock: (index: number | null) => void
@@ -59,13 +74,26 @@ function clampSiteBlocks(project: Project): Project {
   }
 }
 
+/** Today in the viewer's local timezone (toISOString would give UTC). */
+function localToday(): string {
+  const d = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 export const useSitewiseStore = create<SitewiseState>((set, get) => ({
   project: null,
   mode: 'simple',
+  viewMode: 'massing',
+  sunDate: localToday(),
+  sunTime: 10,
   selectedBlock: null,
   loadTemplate: (typology) =>
     set({ project: defaultProject(typology), selectedBlock: null }),
   setMode: (mode) => set({ mode }),
+  setViewMode: (viewMode) => set({ viewMode }),
+  setSunDate: (sunDate) => set({ sunDate }),
+  setSunTime: (sunTime) => set({ sunTime }),
   updateProject: (edit) => {
     const current = get().project
     if (current === null) return
