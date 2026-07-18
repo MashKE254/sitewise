@@ -187,3 +187,67 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+.block-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.block-palette button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+.block-palette + .rail-hint {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.block-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.block-list li {
+  display: flex;
+  gap: 4px;
+}
+
+.block-list li > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.block-list li span {
+  font-size: 11px;
+  color: #6b6b74;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.block-list li button.active span {
+  color: #c9c7d1;
+}
+
+.block-delete {
+  width: 28px;
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.block-size {
+  margin-top: 12px;
+}

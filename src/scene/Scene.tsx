@@ -1,7 +1,7 @@
-import { useMemo, type CSSProperties } from 'react'
+import { useMemo, useRef, type CSSProperties, type RefObject } from 'react'
 import * as THREE from 'three'
 import { Canvas } from '@react-three/fiber'
-import { Html, Line, OrbitControls } from '@react-three/drei'
+import { DragControls, Html, Line, OrbitControls } from '@react-three/drei'
 import type { Project, SiteBlockType } from '../schema/project.ts'
 import {
   buildingMasses,
@@ -44,8 +44,10 @@ function closedRing(ring: Vec2[], height: number): [number, number, number][] {
   return [...ring, ring[0]].map((v) => toWorld(v, height))
 }
 
-const formatMetres = (v: number): string =>
-  `${v.toLocaleString(undefined, { maximumFractionDigits: 2 })} m`
+const formatNumber = (v: number): string =>
+  v.toLocaleString(undefined, { maximumFractionDigits: 2 })
+
+const formatMetres = (v: number): string => `${formatNumber(v)} m`
 
 const formatArea = (v: number): string =>
   `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} m²`
@@ -140,22 +142,98 @@ function FloorLines({ prism, floorHeight }: { prism: Prism; floorHeight: number 
   )
 }
 
-function SiteBlockView({ block }: { block: SiteBlockShape }) {
+interface SiteBlockViewProps {
+  block: SiteBlockShape
+  index: number
+  /**
+   * Index of the block that owns the current drag gesture. Overlapping
+   * blocks all receive the same pointerdown (pointer capture defeats
+   * r3f stopPropagation), so the nearest one claims the drag here and
+   * the others stand down.
+   */
+  activeDragRef: RefObject<number | null>
+  selected: boolean
+  onSelect: () => void
+  /** Requested new centre in plan metres; the store/engine clamp it. */
+  onMove: (position: Vec2) => void
+}
+
+function SiteBlockView({
+  block,
+  index,
+  activeDragRef,
+  selected,
+  onSelect,
+  onMove,
+}: SiteBlockViewProps) {
   const shape = useMemo(() => planShape(block.polygon), [block])
+  // Plan centre at the instant the grab started; the gesture reports a
+  // cumulative delta from that instant, not per-move increments.
+  const dragStart = useRef(block.position)
+  // Presentational stacking: later blocks sit a hair higher so overlapping
+  // blocks never z-fight and the visually-top block is hit first.
+  const lift = index * 0.002
   return (
-    <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <shapeGeometry args={[shape]} />
-        <meshStandardMaterial
-          color={BLOCK_COLORS[block.type]}
-          roughness={1}
-          metalness={0}
+    // The outer group stops the click ray here so selecting never also
+    // selects an overlapping block behind this one.
+    <group
+      onClick={(e) => {
+        e.stopPropagation()
+        onSelect()
+      }}
+    >
+      <DragControls
+        autoTransform={false}
+        axisLock="y"
+        onHover={(hovering) => {
+          document.body.style.cursor = hovering ? 'grab' : 'auto'
+        }}
+        onDragStart={() => {
+          if (activeDragRef.current !== null) return
+          activeDragRef.current = index
+          dragStart.current = block.position
+          onSelect()
+        }}
+        onDrag={(localMatrix) => {
+          if (activeDragRef.current !== index) return
+          // autoTransform is off, so the group never moves itself and the
+          // matrix carries only the drag delta. World x/z map to plan x/−y.
+          const delta = new THREE.Vector3().setFromMatrixPosition(localMatrix)
+          onMove({
+            x: dragStart.current.x + delta.x,
+            y: dragStart.current.y - delta.z,
+          })
+        }}
+        onDragEnd={() => {
+          if (activeDragRef.current === index) activeDragRef.current = null
+        }}
+      >
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02 + lift, 0]}>
+          <shapeGeometry args={[shape]} />
+          <meshStandardMaterial
+            color={BLOCK_COLORS[block.type]}
+            roughness={1}
+            metalness={0}
+          />
+        </mesh>
+        <Line
+          points={closedRing(block.polygon, 0.04 + lift)}
+          color={selected ? '#2563eb' : '#55524c'}
+          lineWidth={selected ? 2 : 1}
         />
-      </mesh>
-      <Line points={closedRing(block.polygon, 0.04)} color="#55524c" lineWidth={1} />
-      <Html position={toWorld(block.position, 0.1)} center zIndexRange={[10, 0]}>
-        <div style={labelStyle}>{block.label}</div>
-      </Html>
+        {/* pointerEvents none on the wrapper too: the label sits exactly
+            where the block is grabbed, and must not swallow the drag. */}
+        <Html
+          position={toWorld(block.position, 0.1)}
+          center
+          zIndexRange={[10, 0]}
+          style={{ pointerEvents: 'none' }}
+        >
+          <div style={labelStyle}>
+            {block.label} · {formatNumber(block.width)} × {formatNumber(block.depth)} m
+          </div>
+        </Html>
+      </DragControls>
     </group>
   )
 }
@@ -193,7 +271,15 @@ function MetricsPanel({ m }: { m: Metrics }) {
   )
 }
 
-export function Scene({ project }: { project: Project }) {
+export interface SceneProps {
+  project: Project
+  selectedBlock: number | null
+  onSelectBlock: (index: number | null) => void
+  onMoveBlock: (index: number, position: Vec2) => void
+}
+
+export function Scene({ project, selectedBlock, onSelectBlock, onMoveBlock }: SceneProps) {
+  const activeDragRef = useRef<number | null>(null)
   const polygon = useMemo(() => plotPolygon(project.plot), [project.plot])
   const masses = useMemo(
     () => buildingMasses(project.plot, project.building),
@@ -232,7 +318,10 @@ export function Scene({ project }: { project: Project }) {
   }, [polygon])
 
   return (
-    <Canvas camera={{ position: cameraPosition, fov: 45, near: 0.1, far: size * 50 }}>
+    <Canvas
+      camera={{ position: cameraPosition, fov: 45, near: 0.1, far: size * 50 }}
+      onPointerMissed={() => onSelectBlock(null)}
+    >
       <color attach="background" args={['#f4f3f0']} />
       <hemisphereLight args={['#ffffff', '#b8b4ac', 1.1]} />
       <directionalLight position={[size, size * 1.5, size * 0.5]} intensity={1.2} />
@@ -251,7 +340,15 @@ export function Scene({ project }: { project: Project }) {
         </group>
       ))}
       {blocks.map((block, i) => (
-        <SiteBlockView key={i} block={block} />
+        <SiteBlockView
+          key={i}
+          block={block}
+          index={i}
+          activeDragRef={activeDragRef}
+          selected={i === selectedBlock}
+          onSelect={() => onSelectBlock(i)}
+          onMove={(position) => onMoveBlock(i, position)}
+        />
       ))}
       <MetricsPanel m={projectMetrics} />
 

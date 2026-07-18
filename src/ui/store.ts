@@ -3,8 +3,13 @@ import {
   defaultProject,
   projectSchema,
   type Project,
+  type SiteBlockType,
   type Typology,
 } from '../schema/project.ts'
+import { plotPolygon, siteBlockShapes } from '../engine/index.ts'
+// Deep import: the engine index does not re-export this measurement helper.
+import { polygonCentroid } from '../engine/geometry.ts'
+import { BLOCK_CATALOG } from './blockCatalog.ts'
 
 /**
  * Central project state (FR-11, FR-21). The UI edits parameters here; the
@@ -22,21 +27,94 @@ interface SitewiseState {
   /** Null until a template is chosen — the gallery is the fast door. */
   project: Project | null
   mode: Mode
+  /** Index into siteBlocks of the selected block, or null. */
+  selectedBlock: number | null
   loadTemplate: (typology: Typology) => void
   setMode: (mode: Mode) => void
   /** Apply an edit to the current project; committed only if schema-valid. */
   updateProject: (edit: (current: Project) => Project) => void
+  selectBlock: (index: number | null) => void
+  /** Add a catalog block at the plot centre and select it (FR-19). */
+  addBlock: (type: SiteBlockType) => void
+  moveBlock: (index: number, position: { x: number; y: number }) => void
+  resizeBlock: (index: number, size: { width?: number; depth?: number }) => void
+  removeBlock: (index: number) => void
+}
+
+/**
+ * Route block parameters through the engine's clamp (FR-20): what is stored
+ * is exactly what siteBlockShapes resolves, so a committed block can never
+ * describe a rectangle outside the plot boundary.
+ */
+function clampSiteBlocks(project: Project): Project {
+  const shapes = siteBlockShapes(project.plot, project.siteBlocks)
+  return {
+    ...project,
+    siteBlocks: shapes.map((shape, i) => ({
+      ...project.siteBlocks[i],
+      position: { x: shape.position.x, y: shape.position.y },
+      width: shape.width,
+      depth: shape.depth,
+    })),
+  }
 }
 
 export const useSitewiseStore = create<SitewiseState>((set, get) => ({
   project: null,
   mode: 'simple',
-  loadTemplate: (typology) => set({ project: defaultProject(typology) }),
+  selectedBlock: null,
+  loadTemplate: (typology) =>
+    set({ project: defaultProject(typology), selectedBlock: null }),
   setMode: (mode) => set({ mode }),
   updateProject: (edit) => {
     const current = get().project
     if (current === null) return
     const parsed = projectSchema.safeParse(edit(current))
     if (parsed.success) set({ project: parsed.data })
+  },
+  selectBlock: (index) => set({ selectedBlock: index }),
+  addBlock: (type) => {
+    const count = get().project?.siteBlocks.length
+    if (count === undefined) return
+    const { label, width, depth } = BLOCK_CATALOG[type]
+    get().updateProject((p) =>
+      clampSiteBlocks({
+        ...p,
+        siteBlocks: [
+          ...p.siteBlocks,
+          { type, label, position: polygonCentroid(plotPolygon(p.plot)), width, depth },
+        ],
+      }),
+    )
+    if (get().project?.siteBlocks.length === count + 1) {
+      set({ selectedBlock: count })
+    }
+  },
+  moveBlock: (index, position) =>
+    get().updateProject((p) =>
+      clampSiteBlocks({
+        ...p,
+        siteBlocks: p.siteBlocks.map((b, i) => (i === index ? { ...b, position } : b)),
+      }),
+    ),
+  resizeBlock: (index, size) =>
+    get().updateProject((p) =>
+      clampSiteBlocks({
+        ...p,
+        siteBlocks: p.siteBlocks.map((b, i) => (i === index ? { ...b, ...size } : b)),
+      }),
+    ),
+  removeBlock: (index) => {
+    const selected = get().selectedBlock
+    get().updateProject((p) => ({
+      ...p,
+      siteBlocks: p.siteBlocks.filter((_, i) => i !== index),
+    }))
+    if (selected !== null) {
+      set({
+        selectedBlock:
+          selected === index ? null : selected > index ? selected - 1 : selected,
+      })
+    }
   },
 }))

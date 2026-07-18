@@ -1,5 +1,6 @@
-import type { Building, BuildingForm, Typology } from '../schema/project.ts'
+import type { Building, BuildingForm, Project, Typology } from '../schema/project.ts'
 import { useSitewiseStore, type Mode } from './store.ts'
+import { BLOCK_CATALOG, BLOCK_TYPES } from './blockCatalog.ts'
 import './ui.css'
 
 /**
@@ -261,6 +262,88 @@ function BuildingControls({ building }: { building: Building }) {
   )
 }
 
+const formatNumber = (v: number): string =>
+  v.toLocaleString(undefined, { maximumFractionDigits: 2 })
+
+/** Site-program palette, placed-block list, and resize fields (FR-19/FR-20). */
+function SiteBlockControls({ project }: { project: Project }) {
+  const mode = useSitewiseStore((s) => s.mode)
+  const selected = useSitewiseStore((s) => s.selectedBlock)
+  const addBlock = useSitewiseStore((s) => s.addBlock)
+  const selectBlock = useSitewiseStore((s) => s.selectBlock)
+  const resizeBlock = useSitewiseStore((s) => s.resizeBlock)
+  const removeBlock = useSitewiseStore((s) => s.removeBlock)
+  const pro = mode === 'pro'
+  const blocks = project.siteBlocks
+  const current = selected === null ? undefined : blocks[selected]
+
+  return (
+    <section>
+      <h2>{pro ? 'Site program' : 'Outdoor areas'}</h2>
+      <div className="block-palette">
+        {BLOCK_TYPES.map((type) => (
+          <button key={type} type="button" onClick={() => addBlock(type)}>
+            {BLOCK_CATALOG[type].label}
+          </button>
+        ))}
+      </div>
+      {blocks.length === 0 && (
+        <p className="rail-hint">
+          Tap a type to add it, then drag it into place on the plot.
+        </p>
+      )}
+      {blocks.length > 0 && (
+        <ul className="block-list">
+          {blocks.map((block, i) => (
+            <li key={i}>
+              <button
+                type="button"
+                className={i === selected ? 'active' : ''}
+                onClick={() => selectBlock(i === selected ? null : i)}
+              >
+                {block.label}
+                <span>
+                  {formatNumber(block.width)} × {formatNumber(block.depth)} m
+                </span>
+              </button>
+              <button
+                type="button"
+                className="block-delete"
+                aria-label={`Delete ${block.label}`}
+                onClick={() => removeBlock(i)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {current !== undefined && selected !== null && (
+        <div className="block-size">
+          <SliderField
+            label="Width"
+            value={current.width}
+            min={0.5}
+            max={50}
+            step={0.5}
+            exact={pro}
+            onChange={(width) => resizeBlock(selected, { width })}
+          />
+          <SliderField
+            label="Depth"
+            value={current.depth}
+            min={0.5}
+            max={50}
+            step={0.5}
+            exact={pro}
+            onChange={(depth) => resizeBlock(selected, { depth })}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function ControlRail() {
   const project = useSitewiseStore((s) => s.project)
   return (
@@ -271,7 +354,10 @@ export function ControlRail() {
       </header>
       <TemplateGallery />
       {project ? (
-        <BuildingControls building={project.building} />
+        <>
+          <BuildingControls building={project.building} />
+          <SiteBlockControls project={project} />
+        </>
       ) : (
         <p className="rail-hint">Pick a template — a building appears instantly, ready to shape.</p>
       )}
