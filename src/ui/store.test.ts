@@ -130,3 +130,91 @@ describe('loadTemplate', () => {
     expect(state().selectedBlock).toBeNull()
   })
 })
+
+describe('plot editing — validated, non-destructive', () => {
+  const plot = () => state().project!.plot
+
+  it('setPlotEdge commits a valid change and clears the error', () => {
+    // [40,20,30,20] resolves as a trapezoid (e=10, xL=5, h=√375).
+    state().setPlotEdge(0, 40)
+    expect(plot()).toMatchObject({ kind: 'edges', edgeLengths: [40, 20, 30, 20] })
+    expect(state().editError).toBeNull()
+  })
+
+  it('holds the last valid plot and surfaces the engine error for an impossible edge set', () => {
+    state().setPlotEdge(1, 1) // [30,1,30,20]: equal front/back need equal sides
+    expect(plot()).toMatchObject({ edgeLengths: [30, 20, 30, 20] })
+    expect(state().editError).toMatch(/cannot close/)
+    // Scene input is untouched — the project still resolves.
+    expect(blocks()).toHaveLength(1)
+  })
+
+  it('surfaces schema rejections the same way (negative length)', () => {
+    state().setPlotEdge(0, -5)
+    expect(plot()).toMatchObject({ edgeLengths: [30, 20, 30, 20] })
+    expect(state().editError).toBeTruthy()
+    // The next valid edit clears the error.
+    state().setPlotEdge(0, 35)
+    expect(state().editError).toBeNull()
+  })
+
+  it('addPlotEdge appends a 5th edge (reusing the last) and resolves cyclically', () => {
+    state().addPlotEdge()
+    expect(plot()).toMatchObject({ edgeLengths: [30, 20, 30, 20, 20] })
+    expect(state().editError).toBeNull()
+  })
+
+  it('removePlotEdge down to a triangle works; below 3 is rejected by schema', () => {
+    state().removePlotEdge(3) // [30,20,30] — a valid triangle
+    expect(plot()).toMatchObject({ edgeLengths: [30, 20, 30] })
+    state().removePlotEdge(2)
+    expect(plot()).toMatchObject({ edgeLengths: [30, 20, 30] })
+    expect(state().editError).toBeTruthy()
+  })
+
+  it('setPlotRotation re-clamps blocks against the rotated boundary', () => {
+    // Pool spawned at (4,2). Rotating the 30×20 plot 90° about (15,10)
+    // moves the boundary to x ∈ [5,25], y ∈ [−5,25]; the pool centre must
+    // move to x ≥ 5 + 4 = 9 (its y, 2, is already inside).
+    state().setPlotRotation(90)
+    expect(blocks()[0].position.x).toBeCloseTo(9, 9)
+    expect(blocks()[0].position.y).toBeCloseTo(2, 9)
+  })
+
+  it('convertPlot to vertices bakes the exact resolved polygon in', () => {
+    state().convertPlot('vertices')
+    const p = plot()
+    expect(p.kind).toBe('vertices')
+    if (p.kind === 'vertices') {
+      expect(p.vertices).toEqual([
+        { x: 0, y: 0 },
+        { x: 30, y: 0 },
+        { x: 30, y: 20 },
+        { x: 0, y: 20 },
+      ])
+      expect(p.rotationDeg).toBe(0)
+    }
+  })
+
+  it('vertex editing: set, add (closing-edge midpoint), remove', () => {
+    state().convertPlot('vertices')
+    state().setPlotVertex(2, { x: 35, y: 25 })
+    let p = plot()
+    if (p.kind === 'vertices') expect(p.vertices[2]).toEqual({ x: 35, y: 25 })
+    state().addPlotVertex() // midpoint of (0,20)→(0,0) is (0,10)
+    p = plot()
+    if (p.kind === 'vertices') {
+      expect(p.vertices).toHaveLength(5)
+      expect(p.vertices[4]).toEqual({ x: 0, y: 10 })
+    }
+    state().removePlotVertex(4)
+    p = plot()
+    if (p.kind === 'vertices') expect(p.vertices).toHaveLength(4)
+  })
+
+  it('convertPlot to edges keeps the walked lengths', () => {
+    state().convertPlot('vertices')
+    state().convertPlot('edges')
+    expect(plot()).toMatchObject({ kind: 'edges', edgeLengths: [30, 20, 30, 20] })
+  })
+})

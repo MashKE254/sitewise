@@ -60,6 +60,72 @@
   flex-direction: column;
 }
 
+.h2-value {
+  float: right;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  color: #2b2b33;
+}
+
+.num-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 12px;
+}
+
+.num-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.num-row > span {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #6b6b74;
+  white-space: nowrap;
+}
+
+.num-row input[type='number'] {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  width: 68px;
+  padding: 2px 6px;
+  border: 1px solid #dedcd6;
+  border-radius: 4px;
+  text-align: right;
+}
+
+.row-delete {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.add-row {
+  align-self: flex-start;
+  padding: 4px 10px;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.edit-error {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #e4b8b4;
+  border-radius: 6px;
+  background: #fbf1f0;
+  color: #a1423b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .rail-hint {
   margin: 0;
   color: #6b6b74;

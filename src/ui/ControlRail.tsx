@@ -1,4 +1,13 @@
-import type { Building, BuildingForm, Project, Typology } from '../schema/project.ts'
+import { useState } from 'react'
+import type {
+  Building,
+  BuildingForm,
+  Project,
+  RoofType,
+  Typology,
+} from '../schema/project.ts'
+import { MAX_FLOORS } from '../schema/project.ts'
+import { plotPolygon, polygonArea } from '../engine/index.ts'
 import { useSitewiseStore, type Mode } from './store.ts'
 import { BLOCK_CATALOG, BLOCK_TYPES } from './blockCatalog.ts'
 import './ui.css'
@@ -24,6 +33,11 @@ const FORM_LABELS: Record<Mode, Record<BuildingForm, string>> = {
     U: 'U-shape',
     courtyard: 'Courtyard',
     point: 'Solid block',
+    T: 'T-shape',
+    H: 'H-shape',
+    cross: 'Cross',
+    stepped: 'Terraced',
+    splitLevel: 'Two heights',
   },
   pro: {
     bar: 'Bar',
@@ -31,6 +45,11 @@ const FORM_LABELS: Record<Mode, Record<BuildingForm, string>> = {
     U: 'U',
     courtyard: 'Courtyard',
     point: 'Point',
+    T: 'T',
+    H: 'H',
+    cross: 'Cross',
+    stepped: 'Stepped',
+    splitLevel: 'Split-level',
   },
 }
 
@@ -41,6 +60,24 @@ const WING_LABELS: Record<BuildingForm, string[]> = {
   L: ['Front wing', 'Left wing'],
   U: ['Back wing', 'Left wing', 'Right wing'],
   courtyard: ['Front wing', 'Left wing', 'Right wing', 'Back wing'],
+  T: ['Front bar depth', 'Stem width'],
+  H: ['Left wing width', 'Right wing width', 'Crossbar depth'],
+  cross: ['Horizontal bar depth', 'Vertical bar width'],
+  stepped: ['Step depth per floor'],
+  splitLevel: ['Left mass width'],
+}
+
+/** Slider range for a form's wing values (stepped steps are small). */
+const WING_RANGE: Partial<Record<BuildingForm, [number, number]>> = {
+  stepped: [0.5, 10],
+}
+
+const ROOF_TYPES: RoofType[] = ['flat', 'gabled', 'hipped', 'monoPitch']
+
+/** "Pitched" is the everyday word for the gabled dual-slope (see schema). */
+const ROOF_LABELS: Record<Mode, Record<RoofType, string>> = {
+  simple: { flat: 'Flat', gabled: 'Pitched', hipped: 'Hipped', monoPitch: 'One slope' },
+  pro: { flat: 'Flat', gabled: 'Gabled', hipped: 'Hipped', monoPitch: 'Mono-pitch' },
 }
 
 function ModeToggle() {
@@ -240,6 +277,183 @@ function StepperField({
   )
 }
 
+/**
+ * A numeric input that keeps what the user typed while they type it. A
+ * parseable value is committed immediately (the store validates and may
+ * reject it — the text stays put either way, so a rejected edit is never
+ * destructive); blur re-syncs to the committed value.
+ */
+function NumberInput({
+  value,
+  min,
+  step,
+  label,
+  onCommit,
+}: {
+  value: number
+  min?: number
+  step?: number
+  label: string
+  onCommit: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      value={draft ?? String(value)}
+      min={min}
+      step={step}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        const n = e.target.valueAsNumber
+        if (Number.isFinite(n)) onCommit(n)
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  )
+}
+
+/** The documented resolution assumption for the current edge count. */
+const edgeAssumption = (count: number): string =>
+  count === 3
+    ? 'Three sides fix the triangle exactly.'
+    : count === 4
+      ? 'The front and back sides are treated as parallel.'
+      : 'Side lengths alone don’t pin down a shape with this many corners, ' +
+        'so the corners are placed on one circle to close it. For a real plot, ' +
+        'switch to Corner points and enter the survey coordinates — those are ' +
+        'used exactly.'
+
+/**
+ * Plot editing (FR-2, FR-6, FR-16): per-edge lengths with add/remove, or
+ * per-vertex coordinates, plus whole-plot rotation and the live site area.
+ * Every change routes store → schema → engine; an impossible shape leaves
+ * the last valid plot standing and shows the engine's reason below.
+ */
+function PlotControls({ project }: { project: Project }) {
+  const mode = useSitewiseStore((s) => s.mode)
+  const editError = useSitewiseStore((s) => s.editError)
+  const setPlotEdge = useSitewiseStore((s) => s.setPlotEdge)
+  const addPlotEdge = useSitewiseStore((s) => s.addPlotEdge)
+  const removePlotEdge = useSitewiseStore((s) => s.removePlotEdge)
+  const setPlotVertex = useSitewiseStore((s) => s.setPlotVertex)
+  const addPlotVertex = useSitewiseStore((s) => s.addPlotVertex)
+  const removePlotVertex = useSitewiseStore((s) => s.removePlotVertex)
+  const setPlotRotation = useSitewiseStore((s) => s.setPlotRotation)
+  const convertPlot = useSitewiseStore((s) => s.convertPlot)
+  const pro = mode === 'pro'
+  const plot = project.plot
+
+  // The stored plot always resolves (invalid edits never commit).
+  const area = polygonArea(plotPolygon(plot))
+  const count = plot.kind === 'edges' ? plot.edgeLengths.length : plot.vertices.length
+
+  return (
+    <section>
+      <h2>
+        {pro ? 'Plot' : 'Your land'}
+        <span className="h2-value">
+          {area.toLocaleString(undefined, { maximumFractionDigits: 1 })} m²
+        </span>
+      </h2>
+      <div className="segmented" role="tablist" aria-label="Plot input kind">
+        {(['edges', 'vertices'] as const).map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            className={kind === plot.kind ? 'active' : ''}
+            onClick={() => convertPlot(kind)}
+          >
+            {kind === 'edges' ? 'Side lengths' : 'Corner points'}
+          </button>
+        ))}
+      </div>
+
+      {plot.kind === 'edges' && (
+        <div className="num-list">
+          {plot.edgeLengths.map((length, i) => (
+            <div className="num-row" key={`${count}-${i}`}>
+              <span>Side {i + 1}</span>
+              <NumberInput
+                label={`Side ${i + 1} length`}
+                value={length}
+                min={0.1}
+                step={0.5}
+                onCommit={(v) => setPlotEdge(i, v)}
+              />
+              <button
+                type="button"
+                className="row-delete"
+                aria-label={`Remove side ${i + 1}`}
+                disabled={count <= 3}
+                onClick={() => removePlotEdge(i)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button type="button" className="add-row" onClick={addPlotEdge}>
+            + Add a side
+          </button>
+        </div>
+      )}
+
+      {plot.kind === 'vertices' && (
+        <div className="num-list">
+          {plot.vertices.map((v, i) => (
+            <div className="num-row" key={`${count}-${i}`}>
+              <span>Corner {i + 1}</span>
+              <NumberInput
+                label={`Corner ${i + 1} X`}
+                value={v.x}
+                step={0.5}
+                onCommit={(x) => setPlotVertex(i, { x })}
+              />
+              <NumberInput
+                label={`Corner ${i + 1} Y`}
+                value={v.y}
+                step={0.5}
+                onCommit={(y) => setPlotVertex(i, { y })}
+              />
+              <button
+                type="button"
+                className="row-delete"
+                aria-label={`Remove corner ${i + 1}`}
+                disabled={count <= 3}
+                onClick={() => removePlotVertex(i)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button type="button" className="add-row" onClick={addPlotVertex}>
+            + Add a corner
+          </button>
+        </div>
+      )}
+
+      <SliderField
+        label={pro ? 'Plot rotation' : 'Rotate plot'}
+        value={plot.rotationDeg}
+        min={-180}
+        max={180}
+        step={1}
+        unit="°"
+        exact={pro}
+        onChange={setPlotRotation}
+      />
+
+      <p className="rail-hint">
+        {plot.kind === 'vertices'
+          ? 'Corner coordinates are used exactly as entered.'
+          : edgeAssumption(count)}
+      </p>
+      {editError !== null && <p className="edit-error">{editError}</p>}
+    </section>
+  )
+}
+
 function BuildingControls({ building }: { building: Building }) {
   const mode = useSitewiseStore((s) => s.mode)
   const updateProject = useSitewiseStore((s) => s.updateProject)
@@ -254,6 +468,9 @@ function BuildingControls({ building }: { building: Building }) {
   const wings = wingLabels.map(
     (_, i) => building.wingDepths[Math.min(i, building.wingDepths.length - 1)],
   )
+  const [wingMin, wingMax] = WING_RANGE[building.form] ?? [2, 30]
+  const floorHeightAt = (f: number): number =>
+    building.floorHeights?.[f] ?? building.floorHeight
 
   return (
     <>
@@ -274,12 +491,40 @@ function BuildingControls({ building }: { building: Building }) {
       </section>
 
       <section>
+        <h2>{pro ? 'Roof' : 'Roof shape'}</h2>
+        <div className="form-picker">
+          {ROOF_TYPES.map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={type === building.roof.type ? 'active' : ''}
+              onClick={() => patch({ roof: { ...building.roof, type } })}
+            >
+              {ROOF_LABELS[mode][type]}
+            </button>
+          ))}
+        </div>
+        {building.roof.type !== 'flat' && (
+          <SliderField
+            label={pro ? 'Pitch' : 'Roof slope'}
+            value={building.roof.pitchDeg}
+            min={5}
+            max={60}
+            step={1}
+            unit="°"
+            exact={pro}
+            onChange={(pitchDeg) => patch({ roof: { ...building.roof, pitchDeg } })}
+          />
+        )}
+      </section>
+
+      <section>
         <h2>Size</h2>
         <StepperField
           label="Floors"
           value={building.floors}
           min={1}
-          max={50}
+          max={MAX_FLOORS[building.typology]}
           onChange={(floors) => patch({ floors })}
         />
         <SliderField
@@ -311,6 +556,78 @@ function BuildingControls({ building }: { building: Building }) {
         />
       </section>
 
+      {pro && building.floors > 1 && (
+        <section>
+          <h2>Per-floor heights</h2>
+          <div className="num-list">
+            {Array.from({ length: building.floors }, (_, f) => (
+              <div className="num-row" key={`${building.floors}-${f}`}>
+                <span>{f === 0 ? 'Ground floor' : `Floor ${f + 1}`}</span>
+                <NumberInput
+                  label={`Height of floor ${f + 1}`}
+                  value={floorHeightAt(f)}
+                  min={2}
+                  step={0.1}
+                  onCommit={(v) =>
+                    patch({
+                      floorHeights: Array.from(
+                        { length: building.floors },
+                        (_, i) => (i === f ? v : floorHeightAt(i)),
+                      ),
+                    })
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2>{pro ? 'Placement' : 'Position'}</h2>
+        <SliderField
+          label={pro ? 'Rotation' : 'Rotate building'}
+          value={building.rotationDeg}
+          min={-180}
+          max={180}
+          step={1}
+          unit="°"
+          exact={pro}
+          onChange={(rotationDeg) => patch({ rotationDeg })}
+        />
+        {pro && (
+          <>
+            <SliderField
+              label="Offset X"
+              value={building.offset.x}
+              min={-50}
+              max={50}
+              step={0.5}
+              exact
+              onChange={(x) => patch({ offset: { ...building.offset, x } })}
+            />
+            <SliderField
+              label="Offset Y"
+              value={building.offset.y}
+              min={-50}
+              max={50}
+              step={0.5}
+              exact
+              onChange={(y) => patch({ offset: { ...building.offset, y } })}
+            />
+            <SliderField
+              label="Setback from edges"
+              value={building.setback}
+              min={0}
+              max={20}
+              step={0.5}
+              exact
+              onChange={(setback) => patch({ setback })}
+            />
+          </>
+        )}
+      </section>
+
       {pro && wingLabels.length > 0 && (
         <section>
           <h2>Wing depths</h2>
@@ -319,8 +636,8 @@ function BuildingControls({ building }: { building: Building }) {
               key={`${building.form}-${label}`}
               label={label}
               value={wings[i]}
-              min={2}
-              max={30}
+              min={wingMin}
+              max={wingMax}
               step={0.5}
               exact
               onChange={(v) => {
@@ -433,6 +750,7 @@ export function ControlRail() {
         <>
           <ViewModeToggle />
           {viewMode === 'presentation' && <SunControls />}
+          <PlotControls project={project} />
           <BuildingControls building={project.building} />
           <SiteBlockControls project={project} />
         </>

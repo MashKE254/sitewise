@@ -9,6 +9,7 @@ import {
   siteBlockShapes,
   sunPosition,
   type Prism,
+  type RoofFace,
   type SiteBlockShape,
   type Vec2,
 } from '../engine/index.ts'
@@ -43,12 +44,8 @@ function toWorld(v: Vec2, height = 0): [number, number, number] {
   return [v.x, height, -v.y]
 }
 
-function planShape(outer: Vec2[], holes: Vec2[][] = []): THREE.Shape {
-  const shape = new THREE.Shape(outer.map((v) => new THREE.Vector2(v.x, v.y)))
-  for (const hole of holes) {
-    shape.holes.push(new THREE.Path(hole.map((v) => new THREE.Vector2(v.x, v.y))))
-  }
-  return shape
+function planShape(outer: Vec2[]): THREE.Shape {
+  return new THREE.Shape(outer.map((v) => new THREE.Vector2(v.x, v.y)))
 }
 
 function closedRing(ring: Vec2[], height: number): [number, number, number][] {
@@ -143,14 +140,17 @@ function EdgeDimensions({ polygon }: { polygon: Vec2[] }) {
 }
 
 function BuildingMass({ prism, presentation }: { prism: Prism; presentation: boolean }) {
-  const shape = useMemo(
-    () => planShape(prism.footprint, prism.holes),
-    [prism],
-  )
+  const shape = useMemo(() => planShape(prism.footprint), [prism])
   return (
     // Keyed per mode: the material set switches between a single material
     // and per-group slots, and a fresh mesh avoids stale slot state.
-    <mesh key={presentation ? 'pbr' : 'matte'} rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
+    <mesh
+      key={presentation ? 'pbr' : 'matte'}
+      rotation={[-Math.PI / 2, 0, 0]}
+      position={[0, prism.baseHeight, 0]}
+      castShadow
+      receiveShadow
+    >
       <extrudeGeometry args={[shape, { depth: prism.height, bevelEnabled: false }]} />
       {presentation ? (
         // ExtrudeGeometry emits two material groups: 0 = the flat caps
@@ -161,6 +161,38 @@ function BuildingMass({ prism, presentation }: { prism: Prism; presentation: boo
         </>
       ) : (
         <meshStandardMaterial color="#dcd8d0" roughness={1} metalness={0} />
+      )}
+    </mesh>
+  )
+}
+
+/**
+ * The engine's roof solid, rendered exactly as given: each planar face
+ * becomes a triangle fan (all faces are convex quads or triangles). The
+ * scene only maps plan coordinates into world space — it never shapes the
+ * roof.
+ */
+function RoofSolid({ faces, presentation }: { faces: RoofFace[]; presentation: boolean }) {
+  const geometry = useMemo(() => {
+    const positions: number[] = []
+    for (const face of faces) {
+      for (let i = 1; i + 1 < face.length; i++) {
+        for (const v of [face[0], face[i], face[i + 1]]) {
+          positions.push(v.x, v.z, -v.y)
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geo.computeVertexNormals()
+    return geo
+  }, [faces])
+  return (
+    <mesh geometry={geometry} castShadow receiveShadow>
+      {presentation ? (
+        <meshStandardMaterial color="#7d5a4a" roughness={0.8} metalness={0.02} side={THREE.DoubleSide} />
+      ) : (
+        <meshStandardMaterial color="#cfc9bf" roughness={1} metalness={0} side={THREE.DoubleSide} />
       )}
     </mesh>
   )
@@ -179,7 +211,7 @@ const glassMaterial = new THREE.MeshStandardMaterial({
  * wall, a hair outside the wall face. Decorative overlay derived from the
  * exact prism — the model never owns these panels.
  */
-function GlazingBands({ prism, floorHeight }: { prism: Prism; floorHeight: number }) {
+function GlazingBands({ prism }: { prism: Prism }) {
   const panels = useMemo(() => {
     const out: {
       position: [number, number, number]
@@ -187,39 +219,42 @@ function GlazingBands({ prism, floorHeight }: { prism: Prism; floorHeight: numbe
       width: number
       height: number
     }[] = []
-    const floors = Math.max(1, Math.round(prism.height / floorHeight))
+    // Storey boundaries straight from the engine — per-floor heights and
+    // stepped base heights included.
+    const boundaries = [
+      prism.baseHeight,
+      ...prism.levels,
+      prism.baseHeight + prism.height,
+    ]
     const sill = 0.9
-    const bandH = Math.min(1.4, floorHeight - sill - 0.3)
-    if (bandH <= 0.2) return out
-    for (const ring of [prism.footprint, ...prism.holes]) {
-      for (let i = 0; i < ring.length; i++) {
-        const p = ring[i]
-        const q = ring[(i + 1) % ring.length]
-        const len = Math.hypot(q.x - p.x, q.y - p.y)
-        // End margins keep the band off the corners so they read as wall.
-        const width = len - 1.6
-        if (width < 0.8) continue
-        // Same outward-normal formula as EdgeDimensions; hole rings wind
-        // the opposite way, which flips it toward the courtyard — the
-        // exposed side there.
-        const nx = (q.y - p.y) / len
-        const ny = -(q.x - p.x) / len
-        const mx = (p.x + q.x) / 2 + nx * 0.04
-        const my = (p.y + q.y) / 2 + ny * 0.04
-        // Rotate the plane's +z normal onto the wall's outward normal.
-        const yaw = Math.atan2(nx, -ny)
-        for (let f = 0; f < floors; f++) {
-          out.push({
-            position: [mx, f * floorHeight + sill + bandH / 2, -my],
-            yaw,
-            width,
-            height: bandH,
-          })
-        }
+    const ring = prism.footprint
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i]
+      const q = ring[(i + 1) % ring.length]
+      const len = Math.hypot(q.x - p.x, q.y - p.y)
+      // End margins keep the band off the corners so they read as wall.
+      const width = len - 1.6
+      if (width < 0.8) continue
+      // Outward normal of a counterclockwise edge.
+      const nx = (q.y - p.y) / len
+      const ny = -(q.x - p.x) / len
+      const mx = (p.x + q.x) / 2 + nx * 0.04
+      const my = (p.y + q.y) / 2 + ny * 0.04
+      // Rotate the plane's +z normal onto the wall's outward normal.
+      const yaw = Math.atan2(nx, -ny)
+      for (let f = 0; f + 1 < boundaries.length; f++) {
+        const bandH = Math.min(1.4, boundaries[f + 1] - boundaries[f] - sill - 0.3)
+        if (bandH <= 0.2) continue
+        out.push({
+          position: [mx, boundaries[f] + sill + bandH / 2, -my],
+          yaw,
+          width,
+          height: bandH,
+        })
       }
     }
     return out
-  }, [prism, floorHeight])
+  }, [prism])
   return (
     <>
       {panels.map((panel, i) => (
@@ -294,25 +329,18 @@ function PresentationLighting({
   )
 }
 
-/** Horizontal outlines at each intermediate floor level up the mass. */
-function FloorLines({ prism, floorHeight }: { prism: Prism; floorHeight: number }) {
-  const rings = [prism.footprint, ...prism.holes]
-  const levels: number[] = []
-  for (let h = floorHeight; h < prism.height - 1e-9; h += floorHeight) {
-    levels.push(h)
-  }
+/** Horizontal outlines at the engine's interior floor levels up the mass. */
+function FloorLines({ prism }: { prism: Prism }) {
   return (
     <>
-      {levels.map((h, i) =>
-        rings.map((ring, j) => (
-          <Line
-            key={`${i}-${j}`}
-            points={closedRing(ring, h)}
-            color="#8a867e"
-            lineWidth={1}
-          />
-        )),
-      )}
+      {prism.levels.map((h, i) => (
+        <Line
+          key={i}
+          points={closedRing(prism.footprint, h)}
+          color="#8a867e"
+          lineWidth={1}
+        />
+      ))}
     </>
   )
 }
@@ -539,10 +567,11 @@ export function Scene({
       {masses.map((prism, i) => (
         <group key={i}>
           <BuildingMass prism={prism} presentation={presentation} />
+          {prism.roof && <RoofSolid faces={prism.roof} presentation={presentation} />}
           {presentation ? (
-            <GlazingBands prism={prism} floorHeight={project.building.floorHeight} />
+            <GlazingBands prism={prism} />
           ) : (
-            <FloorLines prism={prism} floorHeight={project.building.floorHeight} />
+            <FloorLines prism={prism} />
           )}
         </group>
       ))}
